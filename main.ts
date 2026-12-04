@@ -1,36 +1,45 @@
-// boost-x-daily-20261204-0800 — main.ts
+// Boost X Daily entry — hands the post list over to the grader.
 //
-// The entry is four posts on X, each quoting or directly replying to a
-// different fresh @makefunai post, each carrying "make.fun" (or @makefunai)
-// and the play code. This program does none of that posting: it only takes
-// the POSTS.json list at the repository root and hands an unchanged copy of
-// it to the grader's output directory, so the run has something to score.
-// The house reads POSTS.json from the repo and the posts themselves from X,
-// then scores each post's likes, reposts and quotes.
-//
-// Node 22, standard library only. No network, no clock, no files outside
-// the repository. Exits 0 once the copy lands, 1 with a message when it
-// cannot be done.
+// Reads POSTS.json from the bot directory, validates that it is a JSON
+// object holding a list of X post addresses, then writes a normalised
+// copy of that list into the output directory. Nothing here is scored:
+// the house reads POSTS.json from the repository and the posts themselves.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
-const botDir = process.env.MAKEFUN_BOT_DIR ?? '/bot';
-const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const BOT_DIR = process.env.MAKEFUN_BOT_DIR ?? ".";
+const OUTPUT_DIR = process.env.MAKEFUN_OUTPUT_DIR ?? "out";
 
-function handOverPosts(): void {
-  mkdirSync(outputDir, { recursive: true });
-  const list = readFileSync(join(botDir, 'POSTS.json'));
-  // Parse only to fail loudly on a malformed list instead of handing the
-  // grader bytes it cannot read. The parse result is thrown away; the
-  // original bytes are copied through unchanged.
-  JSON.parse(list.toString('utf8'));
-  writeFileSync(join(outputDir, 'POSTS.json'), list);
+const POST_ADDRESS = /^https:\/\/(www\.|mobile\.)?(x\.com|twitter\.com)\//;
+
+function readPosts(): string[] {
+  const raw = readFileSync(join(BOT_DIR, "POSTS.json"), "utf8");
+  const data: unknown = JSON.parse(raw);
+  if (typeof data !== "object" || data === null || !("posts" in data)) {
+    throw new Error("POSTS.json must be an object with a posts array");
+  }
+  const posts = (data as { posts: unknown }).posts;
+  if (!Array.isArray(posts)) {
+    throw new Error("POSTS.json posts must be an array");
+  }
+  if (posts.length < 1 || posts.length > 4) {
+    throw new Error("POSTS.json must name 1 to 4 posts");
+  }
+  for (const post of posts) {
+    if (typeof post !== "string" || !POST_ADDRESS.test(post)) {
+      throw new Error(`POSTS.json holds a bad post address: ${String(post)}`);
+    }
+  }
+  return [...new Set(posts)];
 }
 
-try {
-  handOverPosts();
-} catch (error) {
-  console.error(`Could not hand over POSTS.json from ${botDir}: ${(error as Error).message}`);
-  process.exit(1);
+export function handOverPosts(): void {
+  const posts = readPosts();
+  mkdirSync(OUTPUT_DIR, { recursive: true });
+  const payload = JSON.stringify({ posts }, null, 2) + "\n";
+  writeFileSync(join(OUTPUT_DIR, "POSTS.json"), payload, "utf8");
+  cpSync(join(BOT_DIR, "POSTS.json"), join(OUTPUT_DIR, "POSTS.json.source"));
 }
+
+handOverPosts();
